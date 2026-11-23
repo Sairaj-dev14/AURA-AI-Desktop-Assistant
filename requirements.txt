@@ -1,0 +1,9 @@
+openai
+python-dotenv
+SpeechRecognition
+pyttsx3
+sounddevice
+numpy
+Pillow
+PyAutoGUI
+pyperclip
