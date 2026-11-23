@@ -1,88 +1,92 @@
-# AURA AI — Your Personal Desktop Assistant
+<div align="center">
 
-AURA is a Python-based desktop AI assistant designed to make everyday computer interactions easier through voice commands, AI-powered conversations, screen vision, and desktop automation.
+  <img src="assets/AURA_BANNER.png" width="100%" alt="AURA AI Banner">
 
-Powered by a locally running AI model through Ollama, AURA brings together voice interaction, visual understanding, and computer-control capabilities in one desktop application.
+  <h1>AURA — AI Desktop Assistant</h1>
 
-## ✨ Features
+  <h3>Think • Assist • Automate</h3>
 
-- **AI Conversations:** Interact with a locally hosted Qwen 2.5 model.
-- **Voice Interaction:** Activate AURA using wake words and communicate through speech.
-- **Adaptive Voice Detection:** Automatically detects speech and natural pauses.
-- **Screen Vision:** Capture and analyse screen content using a vision-language model.
-- **Desktop Automation:** Perform supported computer tasks through integrated tools.
-- **System Information:** Retrieve useful system and battery information.
-- **Web Search:** Search the web through voice or text commands.
-- **Text-to-Speech:** Receive spoken responses from AURA.
-- **Custom Desktop Interface:** A dedicated Tkinter-based interface.
+  <p>
+    An intelligent Python-based desktop assistant combining
+    voice interaction, AI intelligence, screen vision and desktop automation.
+  </p>
 
-## 🧠 AI Architecture
+  <p><strong>More than an assistant. AURA.</strong></p>
 
-AURA uses Ollama to connect with locally hosted AI models.
+</div>
 
-| Component | Technology |
+---
+
+---
+
+## 🧠 About AURA
+
+AURA is a personal AI desktop assistant designed to make everyday computer interactions smarter and more natural.
+
+It combines artificial intelligence, voice commands, visual understanding and computer automation into a single desktop application.
+
+The goal is to create an assistant that doesn't just answer questions but can also understand your screen and help you interact with your computer.
+
+## ✨ Key Features
+
+### 🎙️ Voice Interaction
+- Wake-word activation.
+- Natural voice commands.
+- Speech recognition.
+- Text-to-speech responses.
+- Hands-free interaction.
+
+### 👁️ Screen Vision
+- Screen capture.
+- Visual content analysis.
+- AI-powered screen understanding.
+- Context-aware assistance.
+
+### ⚙️ Desktop Automation
+- Application launching.
+- Website navigation.
+- File and folder operations.
+- Window management.
+- Keyboard and mouse automation.
+
+### 🧠 AI Intelligence
+- Local AI inference using Ollama.
+- Qwen-based language model integration.
+- Context-aware responses.
+- AI-assisted tasks.
+
+### 🖥️ Desktop Interface
+- Custom black neural-themed interface.
+- Interactive assistant experience.
+- Integrated system utilities.
+- Voice-based interaction.
+
+---
+
+## 🛠️ Technology Stack
+
+| Technology | Purpose |
 |---|---|
-| AI model | Qwen 2.5 7B |
-| Vision model | Qwen 2.5 VL 3B |
-| AI interface | OpenAI-compatible API |
-| Voice recognition | SpeechRecognition |
-| Speech output | pyttsx3 |
-| Desktop interface | Tkinter |
-| Computer automation | PyAutoGUI |
-| Programming language | Python |
+| Python | Core development |
+| Ollama | Local AI inference |
+| Qwen 2.5 | Language model |
+| Qwen2.5-VL | Visual AI model |
+| SpeechRecognition | Speech recognition |
+| SoundDevice | Audio input |
+| pyttsx3 | Text-to-speech |
+| PyAutoGUI | Desktop automation |
+| Pillow | Image processing |
+| Tkinter | Desktop interface |
 
-**Privacy note:** AI inference runs locally through Ollama. Speech recognition currently uses Google's speech recognition service, so voice recordings may be sent to Google for transcription.
+---
 
-## 🛠️ Requirements
-
-- Windows 10/11
-- Python 3.10 or later
-- Ollama
-- Microphone
-- Internet connection for Google speech recognition and web search
-
-## 🚀 Installation
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/Sairaj-dev14/AURA-AI.git
-cd AURA-AI
-```
-
-### 2. Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 3. Install Ollama
-
-Download Ollama from its official website:
-
-https://ollama.com/
-
-### 4. Download the AI models
-
-```bash
-ollama pull qwen2.5:7b
-ollama pull qwen2.5vl:3b
-```
-
-### 5. Start Ollama
-
-Make sure Ollama is running locally.
-
-### 6. Launch AURA
-
-```bash
-python AURA_BLACK_NEURAL_UI.py
-```
-
-## 📁 Project Structure
+## 📂 Project Structure
 
 ```text
 AURA-AI/
+│
+├── assets/
+│   └── aura-banner.png
 │
 ├── AURA_BLACK_NEURAL_UI.py
 ├── computer_tools.py
@@ -91,20 +95,109 @@ AURA-AI/
 └── .gitignore
 ```
 
-## 🔮 Future Improvements
+---
 
-- Improved multilingual voice recognition.
-- More advanced screen understanding.
+## 🚀 Installation Guide
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Sairaj-dev14/AURA-AI-Desktop-Assistant.git
+```
+
+### 2. Navigate to the Project
+
+```bash
+cd AURA-AI-Desktop-Assistant
+```
+
+### 3. Create a Virtual Environment
+
+```bash
+python -m venv .venv
+```
+
+### 4. Activate the Environment
+
+Windows:
+
+```powershell
+.venv\Scripts\activate
+```
+
+### 5. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 6. Install Ollama
+
+Download Ollama:
+
+https://ollama.com/
+
+Pull the language model used by the project:
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+Make sure Ollama is running and that your configured models are available.
+
+### 7. Launch AURA
+
+```bash
+python AURA_BLACK_NEURAL_UI.py
+```
+
+---
+
+## ⚙️ Configuration
+
+AURA uses local model configuration through Ollama.
+
+Depending on your setup, configure:
+
+- Ollama server address.
+- Language model.
+- Vision model.
+- Microphone input.
+- Voice settings.
+
+Keep private credentials and configuration in your local `.env` file.
+
+**Never upload API keys, passwords or other secrets to GitHub.**
+
+---
+
+## 🔮 Future Development
+
+Planned areas of improvement:
+
+- Enhanced contextual memory.
+- Faster voice processing.
+- Advanced screen understanding.
 - Expanded desktop automation.
-- Better conversational context management.
-- Additional integrations and system tools.
+- Additional application integrations.
+- Improved conversational intelligence.
+
+---
 
 ## 👨‍💻 Developer
 
 **Sairaj Savale**
 
-Built as a personal AI desktop assistant project to explore Python, local AI models, voice processing, computer vision, and desktop automation.
+Built with Python, curiosity and a passion for Artificial Intelligence.
 
 ---
 
-*Building a smarter desktop experience, one feature at a time.*
+<div align="center">
+
+### MORE THAN AN ASSISTANT. AURA.
+
+⭐ If you find this project interesting, consider starring the repository!
+
+[GitHub Profile](https://github.com/Sairaj-dev14) · [AURA Repository](https://github.com/Sairaj-dev14/AURA-AI-Desktop-Assistant)
+
+</div>
