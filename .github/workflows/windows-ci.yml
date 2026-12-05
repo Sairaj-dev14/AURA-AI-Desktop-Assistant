@@ -1,0 +1,44 @@
+﻿name: AURA 4 - Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax-check:
+    name: Python 3.12 Syntax Check
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Python syntax
+        shell: pwsh
+        run: |
+          python -m compileall -q -x '(^|[\\/])(\.venv312|models|aura_data|__pycache__)([\\/]|$)' .
+
+      - name: Verify launcher files
+        shell: pwsh
+        run: |
+          $files = @(
+            "main.py",
+            "startup.py",
+            "aura_config.py",
+            "aura_engine.py",
+            "aura_ui.py"
+          )
+
+          foreach ($file in $files) {
+            if (!(Test-Path $file)) {
+              throw "Missing required file: $file"
+            }
+            Write-Host "Verified: $file"
+          }
