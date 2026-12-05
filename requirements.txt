@@ -1,9 +1,30 @@
-openai
-python-dotenv
-SpeechRecognition
-pyttsx3
+requests
+numpy==1.26.4
 sounddevice
-numpy
-Pillow
-PyAutoGUI
+vosk
+psutil
+pyautogui
 pyperclip
+mss
+Pillow
+pywin32
+# natural neural voice + playback (the voice needs internet; without it AURA falls back to the offline Windows voice)
+edge-tts
+pygame
+# detects when music / video is playing so AURA ignores songs and singing
+pycaw
+# system-tray icon so AURA can run hidden in the background
+pystray
+# fast on-device screen reading / click-by-text (no AI model needed)
+rapidocr-onnxruntime
+# Google speech recognition (best accuracy; falls back to offline Whisper without internet)
+SpeechRecognition
+# better accuracy on commands the instant router doesn't understand
+faster-whisper
+# click/type by element name via Windows UI Automation
+pywinauto
+# Vision mode: hand-gesture control (Python 3.10-3.12)
+opencv-python==4.9.0.80
+opencv-contrib-python==4.9.0.80
+mediapipe==0.10.14
+python-pptx

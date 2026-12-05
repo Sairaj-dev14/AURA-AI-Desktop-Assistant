@@ -1,9 +1,19 @@
+# secrets and personal data - never push these
 .env
-.env.*
-!.env.example
-__pycache__/
-*.py[cod]
-.venv/
+aura_data/
+models/
+*.log
+# environments / caches
+.venv*/
 venv/
-mic_test.wav
-.freebuff/
+__pycache__/
+*.pyc
+.vscode/
+_backup_*/
+_archive/
+
+# Environment secrets
+.env*
+!.env.example
+*.pem
+*.key
