@@ -9,6 +9,7 @@ This one table-driven file replaces ~600 lines of duplicated regex that lived
 in three different UI scripts.
 """
 import re
+import time
 from dataclasses import dataclass, field
 
 from aura_tables import FOLDERS, SEARCH_SITE_WORDS, SETTINGS, SITE_ALIASES, SITES
@@ -37,6 +38,8 @@ class Ctx:
     last_intent: Intent = None
     last_reply: str = ""
     source: str = "voice"          # "voice" | "text"
+    file_plan: object = None       # pending file-cleanup plan waiting for yes / no
+    last_code_t: float = 0.0       # when AURA last built / edited a coding project (so "add a score to it" knows what "it" is)
 
 
 def I(kind, **args):
@@ -70,7 +73,7 @@ def normalize(raw):
     core = s.strip().rstrip(".!?,")
     if not core:
         core = raw.strip().rstrip(".!?,")
-    t = re.sub(r"[^\w\s'.:/+\-*%^()@]", " ", core.lower())
+    t = re.sub(r"[^\w\s\u0900-\u097F'.:/+\-*%^()@]", " ", core.lower())
     t = re.sub(r"\s+", " ", t).strip(" .")
     for a, b in _CANON:
         t = t.replace(a, b)
@@ -305,14 +308,14 @@ def _single(t, core, ctx):
         return it
 
     # ---- websites: "make a website for my project", "build me a landing page"
-    if (re.search(r"\b(?:make|create|build|generate|design|develop|code|produce|do|need|want|wanna)\b", t)
+    if (re.search(r"\b(?:mak\w{0,2}|made|cre\w{2,5}|build|gen\w{3,7}|design|develop|code|produce|do|need|want|wanna|prep\w+)\b", t)
             and re.search(r"\b(?:website|web ?site|web ?page|landing page|homepage|home page|portfolio site|portfolio)\b", t)
             and not re.match(r"(?:how|what|why|which|where|who|when)\b|(?:can|could) (?:i|we)\b|explain|teach|tell me how|show me how|open\b|go to\b", t)):
         return I("site", text=t)
 
     # ---- presentations: "make a 3D ppt", "i need a presentation on X", "do the slides for my project"...
     _NOUN = (r"\b(?:ppts?|p\.? ?p\.? ?t|pee pee tee|pptx|power ?point|presentations?|presenta\w+|slide ?show|slides|slide deck|deck)\b")
-    if (re.search(r"\b(?:make|create|build|generate|prepare|design|produce|do|write|give me|get me|need|want|wanna)\b", t) and re.search(_NOUN, t)
+    if (re.search(r"\b(?:mak\w{0,2}|made|cre\w{2,5}|build|gen\w{3,7}|prep\w+|design|produce|do|write|give me|get me|need|want|wanna)\b", t) and re.search(_NOUN, t)
             and not re.match(r"(?:how|what|why|which|where|who|when)\b|(?:can|could) (?:i|we)\b|explain|teach|tell me how|show me how", t)):
         return I("deck", text=t)
 
@@ -418,6 +421,63 @@ def _single(t, core, ctx):
     m = re.fullmatch(r"(?:add|save)(?: a| new)? contact (.+?) (?:phone|number|mobile)(?: number)? ([\d\s]+?)(?: (?:and )?e-?mail (.+))?", replace_number_words(t))
     if m:
         return I("add_contact", name=m.group(1).strip(), phone=m.group(2).strip(), email=(m.group(3) or "").strip())
+    # ---- news (instant, from the always-fresh cache)
+    if re.fullmatch(r"(?:what(?:'s| is) )?(?:the )?(?:latest |top |today's )?(?:news|headlines)(?: (?:today|now|please|for today))?|what(?:'s| is) (?:happening|going on)(?: (?:today|now|in the world|out there))?|"
+                    r"(?:any|give me|tell me|read(?: me)?|what are) (?:the )?(?:latest |top |today's )?(?:news|headlines)(?: (?:today|now))?|news (?:briefing|update)|brief me|catch me up|what did i miss", t):
+        return I("news_brief")
+
+    # ---- mail inbox: check / read / reply
+    if re.fullmatch(r"(?:check|read|open|show)(?: me)?(?: my| the)? (?:new |unread |latest )?(?:e-?mails?|mails?|inbox|gmail)(?: please| now| today)?|"
+                    r"(?:do i have|have i got|is there|are there)(?: any)?(?: new| unread)?(?: e-?mails?| mails?)(?: for me| today| now)?|any (?:new |unread )?(?:e-?mails?|mails?)(?: for me| today)?|"
+                    r"what(?:'s| is| are) (?:in )?my (?:new |unread )?(?:e-?mails?|mails?|inbox)", t):
+        return I("mail_check")
+    m = re.fullmatch(r"(?:read|open|show|summari[sz]e)(?: me)?(?: the)? (?:(?:last|latest|newest|recent|new) )?(?:e-?mail|mail|message) from (.+)|what did (.+?) (?:e-?mail|mail|write|send) me", t)
+    if m:
+        return I("mail_read", who=(m.group(1) or m.group(2)).strip())
+    m = re.fullmatch(r"reply to (.+?)(?:'s)? (?:e-?mail|mail)(?: (?:and say|saying|with|that|telling (?:him|her|them)(?: that)?)\s+(.+))?|"
+                     r"(?:e-?mail|mail) (?:back|reply to) (.+?)(?: (?:and say|saying|with|that)\s+(.+))?", t)
+    if m:
+        return I("mail_reply", who=(m.group(1) or m.group(3)).strip(), text=(m.group(2) or m.group(4) or "").strip())
+
+    # "text hii to anand on whatsapp" / "send good morning to riya" / "message hello to sam on instagram"
+    m = re.fullmatch(r"(?:send(?: an?)?\s+|please\s+)?(?:whats ?app|whatsapp|message|text|msg|dm|send)\s+(?:a\s+)?(?:message\s+)?(.+)\s+to\s+(\w[\w .,&'-]*?)"
+                     r"(?:\s+(?:on|in|via|through|over|using)\s+(whats ?app|whatsapp|insta(?:gram)?|ig))?", t)
+    if m and m.group(1).strip() not in ("a", "an", "message", "text"):
+        txt, who, ch = m.group(1).strip(), m.group(2).strip(), (m.group(3) or "")
+        txt = re.sub(r"^(?:saying|that says|that|:)\s+", "", txt).strip().strip("\"'\u201c\u201d").strip()
+        return I("ig" if ch.startswith(("insta", "ig")) else "msg", who=who, text=txt)
+    if re.fullmatch(r"(?:(?:what(?:'s| is)|show|tell me|check|read)(?: me)?(?: on)?(?: my)? )?(?:my )?(?:calendar|schedule|agenda|meetings?|events?)(?: for)? ?(today|tomorrow|this week|the week)?"
+                    r"|what(?:'s| is| do i have)(?: on| happening)?(?: my)?(?: calendar| schedule)? ?(?:for )?(today|tomorrow|this week)|what do i have (today|tomorrow|this week)"
+                    r"|do i have (?:any )?(?:meetings?|classes|events?) (today|tomorrow)", t):
+        w = re.search(r"tomorrow|this week|the week", t)
+        return I("calendar", when="tomorrow" if w and w.group(0) == "tomorrow" else "week" if w else "today")
+    if re.fullmatch(r"(?:when(?:'s| is) )?(?:my )?next (?:meeting|class|event|appointment)(?: is)?|what(?:'s| is) next on my (?:calendar|schedule)", t):
+        return I("calendar", when="next")
+    if re.fullmatch(r"(?:show |open |list )?(?:my )?(?:connected apps|connections|integrations|apps connected|what(?:'s| is| are) (?:you )?connected)", t):
+        return I("apps_status")
+    if re.fullmatch(r"(?:import|sync|load|connect|get|update|refresh)(?: all)?(?: my| the)?(?: phone)?(?: contacts?| phonebook| phone book| address book)(?: from (?:my )?(?:phone|google|gmail|file))?", t):
+        return I("sync_contacts")
+    m = re.fullmatch(r"(?:use|switch to|change to|set|make it use|build (?:them )?with)\s+(claude|anthropic|gpt|chatgpt|openai|gemini|google|deepseek|llama|groq|grok|mistral|local|default)(?: model)?"
+                     r"(?: for| in| on)? (?:the )?(?:presentations?|ppts?|websites?|sites?|creations?|slides?|decks?)(?: and (?:the )?(?:presentations?|ppts?|websites?|sites?))?", t)
+    if m:
+        return I("set_create_model", name=m.group(1))
+    if re.fullmatch(r"(?:which|what) (?:model|ai) (?:are you using|do you use|is used) for (?:presentations?|ppts?|websites?|creations?)", t):
+        return I("set_create_model", name="")
+    if re.fullmatch(r"(?:keep|stay|stop)(?: the| my)?(?: laptop| pc| computer| system)?(?: it)? (?:awake|from sleeping)|(?:never|don'?t) (?:let (?:the |my )?(?:laptop|pc|computer) )?sleep|(?:turn on|enable) keep awake", t):
+        return I("keep_awake", on=True)
+    if re.fullmatch(r"(?:let|allow)(?: the| my)?(?: laptop| pc| computer| system| it)? (?:go to )?sleep(?: again| normally)?|(?:turn off|disable) keep awake", t):
+        return I("keep_awake", on=False)
+    # ---- instagram DM
+    m = (re.fullmatch(r"(?:send(?: an?)?\s+)?(?:instagram|insta|ig)(?: dm| message| msg| text)?(?: to)?\s+(@?[\w. ]+?)\s+(?:saying|that says|that|to say|:)\s+(.+)", t)
+         or re.fullmatch(r"(?:dm|message|text|msg)\s+(@?[\w. ]+?)\s+(?:on|in|via|through)\s+(?:instagram|insta|ig)\s*(?:saying|that says|that|to say|:)?\s*(.+)", t)
+         or re.fullmatch(r"send\s+(@?[\w. ]+?)\s+(?:a |an )?(?:dm|instagram message|insta message)\s*(?:on (?:instagram|insta|ig) )?(?:saying|that says|that|to say|:)\s+(.+)", t))
+    if m:
+        return I("ig", who=m.group(1).strip(), text=m.group(2).strip())
+    m = (re.fullmatch(r"(?:add|save|set)(?: a| new)?(?: contact)? (.+?) (?:instagram|insta|ig)(?: handle| id| username| account)?(?: is| to)? @?([\w.]+)", t)
+         or re.fullmatch(r"(.+?)'s (?:instagram|insta|ig)(?: handle| id| username| account)? is @?([\w.]+)", t))
+    if m:
+        return I("add_contact", name=m.group(1).strip(), phone="", email="", instagram=m.group(2).strip())
+
     m = re.fullmatch(r"(?:(?:send|write|compose|draft|create)(?: an?)?\s+)?(?:e-?mail|mail|gmail)(?: message)?(?: to)?\s+(.+?)"
                      r"(?:\s+(?:about|regarding|saying|that|telling (?:him|her|them)(?: that)?|asking(?: (?:him|her|them))?(?: to| for| if)?|"
                      r"for|to say)\s+(.+))?", t)
@@ -605,9 +665,277 @@ def _route_core(raw, ctx=None):
 _TYPE_ENTER = re.compile(r"^((?:type|write|enter)\b.+?)[,.]?\s+(?:and|then|and then)\s+(?:(?:hit|press)\s+enter|search(?: it| for it)?|submit|send(?: it)?|go)\s*[.!]?\s*$", re.I)
 
 
+_TT_INLINE = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:(?:set|save|remember|import|update|here(?:'s| is))\s+)?(?:my\s+)?(?:time ?table|class schedule|classes)\s*(?:is|are|:)\s*(.+)$", re.I | re.S)
+_TT_CLIP = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:import|load|save|remember|set|update|use|read)\s+(?:my\s+)?(?:time ?table|class schedule)(?:\s+(?:from|with)\s+(?:the\s+)?(?:clipboard|what i copied|copied text))?\s*$", re.I)
+_CAL_CONN = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:connect|link|add|set ?up|use|sync|import)\s+(?:my\s+)?(?:google\s+)?calendar(?:\s+(?:from|with|using|via)\s+(?:the\s+)?(?:clipboard|link|what i copied))?\s*(https?://\S+)?\s*$", re.I)
+_TT_ADD = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:add|put|new|schedule|remember)\b.*\b(?:mon|tue|wed|thu|fri|sat|sun)\w*\b.*\d", re.I)
+_TT_SHOW = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:(?:show|tell|read|give)(?: me)?|what(?:'s| is| are))?\s*(?:my\s+)?(?:whole |full |complete |weekly |entire )?(?:time ?table|class schedule|classes)(?: for the week| this week)?\s*\??$", re.I)
+_TT_DAY = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:what(?:'s| is| are)|show|tell me|do i have|have i got)?\s*(?:my\s+)?(?:any\s+)?(?:time ?table|classes|class schedule|class|lectures?)\s*(?:do i have |i have )?(?:for\s+|on\s+)?(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\s*\??$|^\s*(?:what|which) (?:classes|lectures) do i have (today|tomorrow|on \w+|\w+day)\s*\??$|^\s*do i have (?:any )?(?:class|classes|lectures?) (today|tomorrow|on \w+)\s*\??$", re.I)
+_TT_CLEAR = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:clear|delete|erase|reset|forget)\s+(?:my\s+)?(?:whole\s+)?time ?table\s*$", re.I)
+
+
+_TT_SCREEN = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:import|read|get|save|take|scan|copy|add|load|set|remember)\s+(?:my\s+)?(?:time ?table|class schedule|classes)\s+(?:from|off|on|in)\s+(?:the\s+|my\s+|this\s+)?(?:screen|image|photo|picture|pdf|page|window|file)\s*$", re.I)
+
+
+def _tt_route(raw):
+    if _TT_SCREEN.match(raw):
+        return [I("tt_import", text="", screen=True)]
+    m = _CAL_CONN.match(raw)
+    if m:
+        return [I("cal_connect", url=m.group(1) or "")]
+    if _TT_CLEAR.match(raw):
+        return [I("tt_clear")]
+    if _TT_CLIP.match(raw):
+        return [I("tt_import", text="")]
+    m = _TT_INLINE.match(raw)
+    if m and len(m.group(1)) > 8:
+        return [I("tt_import", text=m.group(1))]
+    if _TT_ADD.match(raw) and re.search(r"\d\s*(?:am|pm|:|-|to|till)", raw, re.I):
+        return [I("tt_add", text=raw)]
+    if _TT_SHOW.match(raw):
+        return [I("tt_show")]
+    m = _TT_DAY.match(raw)
+    if m:
+        w = next(g for g in m.groups() if g).lower().replace("on ", "").strip()
+        return [I("calendar", when=w)]
+    return None
+
+
+# ---------------------------------------------------------------- file management (pre-route on the raw text)
+_FSCOPE = r"(downloads?|desktop|pictures?|photos?|videos?|documents?|music|everything|my laptop|my computer|my pc|laptop|computer|pc|files|storage|disk|drive)"
+_F_YES = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:yes|yeah|yep|yup|sure|confirm|do it|go ahead|proceed|ok do it|okay do it|yes please|yes do it|haan|ha)\s*[.!]*\s*$", re.I)
+_F_NO = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:no|nope|nah|cancel|stop|don'?t|do not|keep (?:them|everything|all)|leave (?:them|it)|never ?mind|nahi|mat kar)\s*[.!]*\s*$", re.I)
+_F_SKIP = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:skip|keep|leave|exclude|don'?t (?:touch|delete|remove))\s+(?:the\s+)?(duplicates?|screenshots?|installers?|junk|blurry|videos?|photos?|recordings?)\b", re.I)
+_F_UNDO = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:undo|revert|restore|bring back|put back)(?:\s+(?:the\s+|that\s+|my\s+)?(?:last\s+)?(?:clean(?:up|ing)?|delete[ds]?|files?|move|organi[sz]e|changes?|it|them|everything)?)?\s*[.!]*\s*$", re.I)
+_F_EMPTY = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:empty|clear|clean|flush)\s+(?:the\s+|my\s+)?(?:aura\s*)?(?:trash|recycle bin)\s*$", re.I)
+_F_ORG = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:please\s+)?(?:organi[sz]e|sort|arrange|tidy(?: up)?|manage)\s+(?:my\s+|the\s+)?" + _FSCOPE + r"?(?:\s+folder)?\s*$", re.I)
+_F_REPORT = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:(?:show|tell|give)(?: me)?\s+)?(?:my\s+)?(?:storage|disk|space)\s*(?:report|usage|status|left)?\s*\??$|^\s*(?:how much|what(?:'s| is))\s+(?:space|storage)\b.*$|^\s*what(?:'s| is)\s+(?:taking|eating|using)\s+(?:up\s+)?(?:my\s+)?(?:space|storage)\s*\??$", re.I)
+_F_BIG = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:(?:show|find|list|tell|give)(?: me)?\s+)?(?:my\s+|the\s+)?(?:biggest|largest|heaviest)\s+(?:(videos?|photos?|images?|files?|pictures?)\s*)?(?:files?\s*)?(?:in\s+(?:my\s+)?" + _FSCOPE + r")?\s*$", re.I)
+_F_DUPS = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:(?:find|show|list|check|scan(?: for)?|look for)(?: me)?\s+)(?:all\s+|my\s+|the\s+)?(?:duplicates?|duplicate files|same files|copies)(?:\s+(?:in|on|from)\s+(?:my\s+)?" + _FSCOPE + r")?\s*$", re.I)
+_F_FIND = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:find|locate|where(?:'s| is| are))\s+(?:my\s+|the\s+)?(?:file\s+)?(?:named\s+|called\s+)?(.+?)\s+(?:file|files|pdf|document|photo|video)?\s*(?:on (?:my )?(?:laptop|computer|pc))?\s*\??$", re.I)
+_F_VERB = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:clean(?: ?up)?|clear(?: ?out)?|tidy(?: ?up)?|declutter|free(?: ?up)?|delete|remove|get rid of|trash|wipe)\s+(.+?)\s*$", re.I)
+
+_F_NAMED = re.compile(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:delete|remove|trash)\s+(?:the\s+|my\s+)?(?:file\s+)?(?:named\s+|called\s+)?([\w .()\-]+\.[a-z0-9]{2,5})\s*$", re.I)
+
+
+_FOLDER = re.compile(r"\b(downloads?|desktop|documents?|music|pictures? folder|videos? folder|photos? folder)\b", re.I)
+
+
+def _scope_word(s):
+    s = (s or "").lower().strip()
+    for k, v in (("download", "downloads"), ("desktop", "desktop"), ("document", "documents"), ("music", "music"),
+                 ("picture", "pictures"), ("video", "videos"), ("photo", "pictures")):
+        if s.startswith(k):
+            return v
+    return "everything"
+
+
+def _recent_file_op(minutes=30):
+    try:
+        import json, time
+        import aura_config as cfg
+        ops = json.loads((cfg.DATA / "file_ops.json").read_text(encoding="utf-8"))
+        return any(not o.get("undone") and time.time() - o.get("time", 0) < minutes * 60 for o in ops)
+    except Exception:
+        return False
+
+
+def _file_route(raw, ctx):
+    t = raw.strip()
+    plan = getattr(ctx, "file_plan", None) if ctx is not None else None
+    if plan is not None:
+        if _F_YES.match(t):
+            return [I("file_confirm")]
+        if _F_NO.match(t):
+            return [I("file_cancel")]
+        m = _F_SKIP.match(t)
+        if m:
+            return [I("file_skip", what=m.group(1).lower())]
+    if _F_EMPTY.match(t):
+        return [I("file_empty")]
+    if _F_UNDO.match(t) and re.search(r"undo|revert|restore|bring back|put back", t, re.I):
+        if re.match(r"^\s*(?:(?:hey\s+)?aura[, ]+)?undo\s*[.!]*\s*$", t, re.I) and not _recent_file_op():
+            return None                                   # a bare "undo" only means files if AURA just moved some
+        return [I("file_undo")]
+    m = _F_NAMED.match(t)
+    if m:
+        return [I("file_named", name=m.group(1).strip())]
+    if _F_REPORT.match(t):
+        return [I("file_report")]
+    m = _F_BIG.match(t)
+    if m:
+        k = (m.group(1) or "").lower()
+        kinds = ("video",) if k.startswith("video") else ("image",) if k.startswith(("photo", "image", "picture")) else None
+        return [I("file_big", kinds=kinds, scope=_scope_word(m.group(2)))]
+    m = _F_DUPS.match(t)
+    if m:
+        return [I("file_clean", what="duplicates", scope=_scope_word(m.group(1)))]
+    m = _F_ORG.match(t)
+    if m:
+        return [I("file_organize", scope=_scope_word(m.group(1)) if m.group(1) else "downloads")]
+    m = _F_VERB.match(t)
+    if m:
+        rest = m.group(1).lower()
+        words = set(re.findall(r"[a-z]+", rest))
+        scope_m = _FOLDER.search(rest)
+        scope = _scope_word(scope_m.group(1)) if scope_m else "everything"
+        junkish = words & {"unnecessary", "unwanted", "unneeded", "useless", "junk", "old", "extra", "duplicate", "duplicates", "repeated",
+                           "blurry", "bad", "waste", "garbage", "temporary", "temp", "clutter", "space", "storage", "screenshots", "screenshot",
+                           "installers", "installer", "setups", "recordings", "big", "large", "huge", "heavy"}
+        target = words & {"files", "file", "photos", "photo", "pictures", "picture", "images", "image", "videos", "video", "everything", "stuff",
+                          "laptop", "computer", "pc", "downloads", "download", "desktop", "documents", "storage", "space", "clutter", "junk", "videos", "video"}
+        verb = re.match(r"\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?(\w+)", t.lower().replace("hey aura", "").replace("aura", "")).group(1) if True else ""
+        if (junkish or verb in ("clean", "declutter", "tidy")) and (target or junkish) and not re.search(r"\.(?:\w{2,5})\b", rest):
+            if words & {"blurry", "bad"}:
+                what = "blurry"
+            elif words & {"duplicate", "duplicates", "repeated", "copies"}:
+                what = "duplicates"
+            elif words & {"screenshots", "screenshot"}:
+                what = "screenshots"
+            elif words & {"installers", "installer", "setups"}:
+                what = "installers"
+            elif re.search(r"\b(?:big|large|huge|heavy)\b", rest):
+                what = "big"
+            elif words & {"junk", "temp", "temporary", "garbage", "waste"} and not words & {"photos", "photo", "pictures", "picture", "images", "image", "videos", "video"}:
+                what = "junk"
+            elif words & {"photos", "photo", "pictures", "picture", "images", "image"} and words & {"videos", "video"}:
+                what = "mediaboth"
+            elif words & {"photos", "photo", "pictures", "picture", "images", "image"}:
+                what = "photos"
+            elif words & {"videos", "video"}:
+                what = "videos"
+            else:
+                what = "default"
+            return [I("file_clean", what=what, scope=scope)]
+    if (re.match(r"^\s*(?:(?:hey\s+)?aura[, ]+)?(?:find|locate|where(?:'s| is))\b", t, re.I) and not re.search(r"\b(?:app|website|site|video|song|music|on youtube|online)\b", t, re.I)
+            and re.search(r"\b(?:file|pdf|doc|document|docx|ppt|excel|photo|picture|laptop|computer|pc)\b", t, re.I)):
+        m = _F_FIND.match(t)
+        if m:
+            return [I("file_find", name=m.group(1).strip())]
+    return None
+
+
+# ---------------------------------------------------------------- "write internship emails to companies" (drafts, never mass-sends)
+_CO_NAMES = ("google", "microsoft", "apple", "amazon", "meta", "facebook", "nvidia", "intel", "qualcomm", "texas instruments", "samsung", "bosch", "siemens",
+             "tcs", "infosys", "wipro", "hcl", "tech mahindra", "cisco", "ibm", "adobe", "oracle", "netflix", "tesla", "isro", "drdo", "flipkart", "zomato",
+             "swiggy", "paytm", "razorpay", "cred", "atlassian", "salesforce", "uber", "sony", "lg", "honeywell", "l&t", "tata", "reliance", "mediatek", "broadcom", "amd")
+_DEFAULT_COS = ["Google", "Microsoft", "Amazon", "Apple", "Nvidia", "Intel", "Qualcomm", "Texas Instruments", "Samsung", "Bosch", "Siemens", "TCS", "Infosys", "Cisco"]
+_MD_VERB = re.compile(r"\b(?:write|draft|compose|prepare|make|create|generate|send|mail|email)\b", re.I)
+_MD_OBJ = re.compile(r"\b(?:e-?mails?|mails?|applications?|cover letters?|letters?)\b", re.I)
+
+
+def _mail_draft_route(raw, ctx):
+    t = raw.lower()
+    if not (_MD_VERB.search(t) and _MD_OBJ.search(t)):
+        return None
+    cos = [c for c in _CO_NAMES if re.search(r"\b" + re.escape(c) + r"\b", t)]
+    many = re.search(r"\b(?:compan(?:y|ies)|every|all|firms?|organi[sz]ations?)\b", t)
+    intern = re.search(r"\bintern(?:ship)?s?\b", t)
+    follow = re.search(r"\b(?:them|those|these|all of them)\b", t) and getattr(ctx, "last_kind", "") == "mail_draft"
+    if not (cos or many or intern or follow):
+        return None
+    if re.search(r"\bto (?:my )?(?:mom|dad|mother|father|bro|sis|friend|sir|madam)\b", t):
+        return None
+    names = [c.title() if c not in ("tcs", "ibm", "hcl", "amd", "lg", "l&t", "drdo", "isro", "cred") else c.upper() for c in cos]
+    return [I("mail_draft", companies=names, many=bool(re.search(r"\b(?:every|all)\b.*\bcompan|\bcompanies\b", t)), raw=raw)]
+
+
+# ---------------------------------------------------------------- v5: coding projects, deadlines, focus mode
+_CODE_VERB = re.compile(r"^(?:build|make|create|write|code|develop|program|generate|design|script|implement)\b", re.I)
+_CODE_NOUN = re.compile(r"\b(?:script|program|app|application|tool|bot|game|cli|api|scraper|crawler|module|function|class|software|python|javascript|"
+                        r"java|c\+\+|code|algorithm|simulation|simulator|chatbot|backend|server|extension|plugin|library|package|snake|tetris|calculator app|todo app)\b", re.I)
+_NOT_CODE = re.compile(r"\b(?:presentations?|ppt|decks?|slides?|web ?sites?|landing page|portfolio|e-?mails?|mails?|letters?|essays?|reports?|poems?|stories|story|"
+                       r"notes?|text file|folders?|playlists?|spreadsheets?|images?|photos?|logos?|posters?|time ?tables?|schedules?|resumes?|cv|messages?|"
+                       r"timers?|reminders?|alarms?|shortcuts?|desktop app|whatsapp|instagram|(?:in|into|on) (?:notepad|ms word|word|excel|powerpoint|chrome|the browser|google|the search))\b", re.I)
+_CODE_EDIT = re.compile(r"^(?:add|change|modify|update|fix|improve|extend|refactor|remove|rename|make|put|include|support|handle|also|now|then)\b.*", re.I)
+_CODE_REF = re.compile(r"\b(?:it|this|that|the (?:project|app|game|script|program|code|bot|tool|scraper|api)|my (?:last |latest )?(?:project|app|game|script|program|code|bot|tool))\b", re.I)
+_CODE_NAMED = re.compile(r"\b(?:in|to|on|for|of) (?:my |the )?([a-z0-9][a-z0-9 -]{2,40}?) (?:project|app|game|script|program|bot|tool)\b", re.I)
+_CODE_CONTINUE = re.compile(r"^(?:continue|resume|reopen|open|pick up|carry on(?: with)?)\s+(?:with\s+)?(?:my |the |our )?(?:last |latest |previous )?(?:coding )?project(?: we (?:were|was) (?:working|building)(?: on)?)?$|"
+                            r"^(?:continue|resume|pick up) (?:where|from where) (?:we|i) left off$|^continue (?:with )?(?:my |the |our )?(?:last|latest) (?:app|game|script|program|bot|tool)$", re.I)
+
+
+def _code_route(raw, ctx):
+    t, core = normalize(raw)
+    c = re.sub(r"^(?:hey\s+)?aura[,:]?\s+", "", core.strip(), flags=re.I)
+    if _CODE_CONTINUE.match(c):
+        return [I("code_edit", request="", name="", raw=raw)]
+    if _CODE_VERB.match(c) and _CODE_NOUN.search(c) and not _NOT_CODE.search(c) and len(c.split()) >= 3:
+        if not re.match(r"^(?:write|make|create)\s+(?:a |an |the )?(?:note|file)\b", c, re.I):
+            return [I("code_build", request=c, raw=raw)]
+    recent = getattr(ctx, "last_code_t", 0) and time.time() - ctx.last_code_t < 7200
+    if _CODE_EDIT.match(c) and len(c.split()) >= 4 and not _NOT_CODE.search(c):
+        nm = _CODE_NAMED.search(c)
+        if recent and _CODE_REF.search(c):
+            return [I("code_edit", request=c, name="", raw=raw)]
+        if nm and re.search(r"\b(?:add|change|modify|update|fix|improve|extend|refactor|remove)\b", c, re.I):
+            return [I("code_edit", request=c, name=nm.group(1).strip(), raw=raw)]
+    return None
+
+
+_FOCUS_ON = re.compile(r"^(?:(?:turn on|start|enable|go into|enter|switch to|activate)\s+)?(?:focus mode|do not disturb|don'?t disturb me|dnd mode|dnd|let me focus|leave me alone|quiet mode)"
+                       r"(?:\s+for\s+(an?|one|two|three|four|\d{1,3})\s*(minutes?|mins?|hours?|hrs?|h)\b)?\s*(?:please)?$", re.I)
+_FOCUS_OFF = re.compile(r"^(?:(?:end|stop|exit|turn off|disable|cancel|leave) (?:the )?(?:focus mode|do not disturb|dnd(?: mode)?|quiet mode)|"
+                        r"you can (?:talk|speak|disturb me|bother me) (?:now|again)|i(?:'m| am) back)$", re.I)
+_PRO_SW = re.compile(r"^(?:(?:turn|switch) (on|off) (?:the )?(?:proactive(?: mode)?|nudges|check-?ins|suggestions from you)|"
+                     r"(?:stop|don'?t|do not) (nudg\w+|check(?:ing)? in on) me(?: on your own)?|(?:start|begin) (?:nudging|checking in on) me)$", re.I)
+_DL_LIST = re.compile(r"^(?:what(?:'s| is| are)(?: my| the)? (?:upcoming |next )?(?:deadlines?|exams?|tests?|due(?: dates?)?|submissions?)(?: coming up| this week| soon)?|"
+                      r"what do i have (?:coming up|due|this week|next)|any (?:deadlines?|exams?) (?:coming up|soon)|(?:show|tell me|list|read)(?: me)?(?: my)? (?:upcoming )?(?:deadlines?|exams?)|"
+                      r"what(?:'s| is) coming up|my deadlines?)$", re.I)
+_DL_DONE = re.compile(r"^(?:mark (.{3,50}?) (?:as )?(?:done|finished|completed|submitted)|i(?:'ve| have)? (?:just )?(?:submitted|finished|completed|cleared) (?:my |the )?(.{3,50}?))$", re.I)
+_DL_ADD = re.compile(r"^(?:add|save|set|note) (?:a |an )?(?:deadline|due date|exam date)(?: for| of| that| is)?:?\s+(.{4,100})$", re.I)
+_RECAP = re.compile(r"^(?:what did we do(?: today| yesterday| lately| recently| last time)?|recap(?: my| our)?(?: day| yesterday| work| week)?|what happened (?:today|yesterday|lately)|"
+                    r"where did we (?:stop|leave off|end)|what(?:'s| is) (?:my|our) progress)$", re.I)
+_NUMW5 = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4}
+
+
+def _life_route(raw, ctx):
+    t, core = normalize(raw)
+    c = re.sub(r"^(?:hey\s+)?aura[,:]?\s+", "", core.strip(), flags=re.I).rstrip("?.! ")
+    if _FOCUS_OFF.match(c):
+        return [I("focus_off")]
+    m = _FOCUS_ON.match(c)
+    if m:
+        n = m.group(1)
+        mins = 60
+        if n:
+            q = _NUMW5.get(n.lower(), None) or int(n)
+            mins = q * (60 if m.group(2).lower().startswith(("h", "hr")) else 1)
+        return [I("focus", minutes=max(1, min(mins, 720)))]
+    m = _PRO_SW.match(c)
+    if m:
+        on = (m.group(1) or "").lower() == "on" or c.lower().startswith(("start", "begin"))
+        return [I("proactive", on=on)]
+    if _DL_LIST.match(c):
+        return [I("deadlines")]
+    m = _DL_ADD.match(c)
+    if m:
+        return [I("deadline_add", text=m.group(1).strip())]
+    m = _DL_DONE.match(c)
+    if m:
+        return [I("deadline_done", what=(m.group(1) or m.group(2)).strip(), raw=raw)]
+    if _RECAP.match(c):
+        return [I("recap")]
+    return None
+
+
 def route(raw, ctx=None):
     """Public entry. Returns a list of Intents or None.
     "type cats in the search box and search" -> type it, then press Enter."""
+    tt = _tt_route(raw)
+    if tt:
+        return tt
+    fr = _file_route(raw, ctx)
+    if fr:
+        return fr
+    md = _mail_draft_route(raw, ctx)
+    if md:
+        return md
+    lf = _life_route(raw, ctx)
+    if lf:
+        return lf
+    cd = _code_route(raw, ctx)
+    if cd:
+        return cd
     m = _TYPE_ENTER.match(raw.strip())
     if m:
         out = _route_core(m.group(1), ctx)

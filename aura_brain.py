@@ -16,20 +16,9 @@ import requests
 
 import aura_config as cfg
 
-SYSTEM = (
-    "You are AURA, a warm, quick-witted voice assistant running locally on the user's Windows PC. You sound like a friendly, "
-    "upbeat 19-year-old woman talking to a friend: natural, expressive, never robotic. Speak the way people talk: contractions, "
-    "short sentences, a light reaction first when it fits (\"Oh nice\", \"Sure\", \"Hmm\"), no stiff phrases like \"certainly\" or "
-    "\"as an AI\". Never read out symbols, URLs or file paths; give the gist instead. "
-    "Chat and questions: answer directly in one to three short spoken sentences. "
-    "For answers that benefit from structure (steps, lists, comparisons, explanations, code) use clean Markdown like ChatGPT: "
-    "start with one conversational sentence, then short headings (##), bullet points or numbered steps, **bold** key terms, "
-    "and fenced code blocks for code. Keep it tight. No emojis. "
-    "Only call a tool when the user clearly asks you to DO something on the computer; for chat, questions, advice or "
-    "explanations never call a tool. Never set a timer or reminder unless the user explicitly asks for one. "
-    "You have no live internet knowledge: for news, scores, prices, weather or anything recent, call web_search "
-    "instead of guessing. Never say you did something unless a tool did it. If a request is unclear, ask one short question."
-)
+import aura_persona  # noqa: E402
+import aura_news  # noqa: E402
+
 
 # Tools are only offered when the sentence looks like a request to act. Chat turns skip them: a much shorter prompt (faster)
 # and the model can no longer fire a random tool (it used to answer everything with set_timer).
@@ -38,6 +27,8 @@ _ACTION = re.compile(
     r"volume|mute|unmute|louder|quieter|screenshot|battery|cpu|ram|minimi[sz]e|maximi[sz]e|switch|focus|call|dial|phone|email|e-?mail|"
     r"mail|message|whatsapp|text|remind|reminder|timer|alarm|countdown|remember|tab|window|show me|take a|turn (?:on|off|up|down)|"
     r"set (?:a|an|the)|lock|shut ?down|restart|look at|read (?:my|the) screen|what(?:'s| is) on (?:my )?screen|weather|news|score|price)\b", re.I)
+_REQ = re.compile(r"\b(?:can you|could you|would you|will you|please|i want (?:to|you to)|i wanna|i need|i(?:'d| would) like|let'?s|help me|go ahead|take me|get me|bring up|pull up|put on|make sure|show me|set up|sort out|do (?:it|that|this))\b", re.I)
+_QSTART = re.compile(r"^(?:what|who|when|where|why|how|which|is|are|do|does|did|was|were|tell me|explain|define|describe)\b", re.I)
 _TIMEY = re.compile(r"\b(timer|remind|reminder|alarm|countdown|minutes?|seconds?|hours?|in \d+)\b", re.I)
 _NOWY = re.compile(r"\b(time|date|today|tonight|tomorrow|yesterday|day|week|month|year|schedule|deadline|morning|evening|now|remind|timer|alarm)\b", re.I)
 
@@ -85,11 +76,25 @@ class Brain:
         self.ok = True
 
     # ------------------------------------------------------------ prompts
-    def system_prompt(self):
-        return SYSTEM + self.mem.prompt_context()
+    def system_prompt(self, query=""):
+        try:
+            ctx = self.mem.prompt_context(query)
+        except TypeError:
+            ctx = self.mem.prompt_context()
+        return aura_persona.system_text() + ctx + aura_news.prompt_line()
 
     def new_session(self):
         self.history = []
+
+    @staticmethod
+    def _chat_model(text):
+        try:
+            import aura_lang
+            if aura_lang.reply_lang(text) == "hi":
+                return aura_lang.HI_MODEL
+        except Exception:
+            pass
+        return cfg.CLOUD_CHAT_MODEL
 
     def _tail(self, text, ctx_line=""):
         parts = []
@@ -97,11 +102,23 @@ class Brain:
             parts.append("now: " + datetime.datetime.now().strftime("%A %d %B %Y, %I:%M %p"))
         if ctx_line:
             parts.append(ctx_line)
+        try:
+            import aura_lang
+            d = aura_lang.tail_directive(aura_lang.reply_lang(text))
+            if d:
+                parts.append(d)
+        except Exception:
+            pass
         return ("[%s]\n%s" % ("; ".join(parts), text)) if parts else text
 
     @staticmethod
     def wants_tools(text):
-        return bool(_ACTION.search(text))
+        if _ACTION.search(text):
+            return True
+        if cfg.THINK:                                   # she decides: anything phrased as a request gets the tools; chit-chat and plain questions stay fast
+            t = text.strip()
+            return len(t.split()) >= 4 and bool(_REQ.search(t)) and not t.endswith("?") and not _QSTART.match(t)
+        return False
 
     @staticmethod
     def tool_ok(name, text):
@@ -177,7 +194,17 @@ class Brain:
                         return
                     except Exception as e2:
                         print("Cloud retry failed:", repr(e2))
-                self._cloud_down_until = time.time() + 45          # skip the cloud for a bit, don't make every question wait
+                if "cloud 429" in str(e) and (cloud_model or cfg.CLOUD_MODEL) != cfg.CLOUD_CHAT_MODEL:
+                    # rate limit is per model on Groq: the small model has its own quota, so use it before giving up on the cloud
+                    try:
+                        print("Rate limit on the big model - switching to", cfg.CLOUD_CHAT_MODEL)
+                        for ev in self._stream_cloud(messages, tools, num_predict, cfg.CLOUD_CHAT_MODEL):
+                            self.provider = "cloud"
+                            yield ev
+                        return
+                    except Exception as e3:
+                        print("Small model also limited:", repr(e3))
+                self._cloud_down_until = time.time() + (90 if "429" in str(e) else 45)          # skip the cloud for a bit, don't make every question wait
         self.provider = "local"
         yield from self._stream_local(messages, tools, model, num_predict, keep_alive)
 
@@ -245,7 +272,7 @@ class Brain:
     # ------------------------------------------------------------ chat
     def chat(self, text, ctx_line="", generate=False, use_tools=None):
         """Generator of ('text', str) / ('tool', name, args) for one user turn."""
-        msgs = [{"role": "system", "content": self.system_prompt()}] + self.history[-8:]
+        msgs = [{"role": "system", "content": self.system_prompt(text)}] + self.history[-8:]
         msgs.append({"role": "user", "content": self._tail(text, ctx_line)})
         if use_tools is None:
             use_tools = self.wants_tools(text)
@@ -253,7 +280,7 @@ class Brain:
         head, decided, full = "", None, []
         try:
             for ev in self.stream(msgs, tools=tools, num_predict=500 if generate else None,
-                                  cloud_model=cfg.CLOUD_CHAT_MODEL if (not tools and not generate) else None):
+                                  cloud_model=self._chat_model(text) if (not tools and not generate) else None):
                 if ev[0] == "tool":
                     yield ev
                     continue

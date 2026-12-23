@@ -26,6 +26,10 @@ PALETTES = {
     "ink":    dict(bg="111111", ink="F2EDE4", muted="A39E93", accent="F2B705", panel="1D1D1D", rule="383838", on_accent="111111", dark=True),
     "forest": dict(bg="12281E", ink="F1EBDD", muted="A8B5A5", accent="E9B44C", panel="1B3A2B", rule="2F5440", on_accent="12281E", dark=True),
     "swiss":  dict(bg="FFFFFF", ink="0A0A0A", muted="6E6E6E", accent="E10600", panel="F1F1F1", rule="D6D6D6", on_accent="FFFFFF", dark=False),
+    "noir":   dict(bg="0E0D12", ink="ECE8F1", muted="A39CAF", accent="C9A55C", panel="191420", rule="2E2740", on_accent="14110C", dark=True),
+    "plum":   dict(bg="21161F", ink="F3E9E4", muted="BCA5AE", accent="E2B49A", panel="2D1E2A", rule="46324A", on_accent="21161F", dark=True),
+    "sand":   dict(bg="EFE8DA", ink="1F2A24", muted="6A6F62", accent="2F5D46", panel="E3DAC7", rule="CFC4AC", on_accent="F4EFE2", dark=False),
+    "mist":   dict(bg="F3F2F5", ink="1C1B22", muted="6F6C7A", accent="7A5C99", panel="E6E3EC", rule="D3CFDC", on_accent="FFFFFF", dark=False),
     "slate":  dict(bg="EDF1F0", ink="15262B", muted="5A6E73", accent="0F766E", panel="DCE5E3", rule="C3D0CD", on_accent="FFFFFF", dark=False),
 }
 P = PALETTES["paper"]
@@ -33,7 +37,8 @@ P = PALETTES["paper"]
 
 def pick_palette(request, suggested=None):
     t = (request or "").lower()
-    for name, pat in (("ink", r"\b(dark|black|night|cinematic)\b"), ("forest", r"\b(green|forest|nature|eco)\b"),
+    for name, pat in (("noir", r"\b(luxury|premium|gold|classy|elegant|royal|noir)\b"), ("plum", r"\b(plum|rose|wine|fashion|beauty)\b"),
+                      ("sand", r"\b(sand|earthy|natural|organic|calm)\b"), ("mist", r"\b(lavender|mist|soft|minimal purple)\b"), ("ink", r"\b(dark|black|night|cinematic)\b"), ("forest", r"\b(green|forest|nature|eco)\b"),
                       ("swiss", r"\b(white|bold|red|swiss|minimal)\b"), ("slate", r"\b(teal|tech|clean|corporate|professional|business)\b"),
                       ("paper", r"\b(warm|cream|paper|classic|editorial)\b")):
         if re.search(pat, t):
@@ -45,10 +50,11 @@ def pick_palette(request, suggested=None):
 OUTLINE_PROMPT = (
     "You are an art director and writer making a presentation that looks like it was designed by a human studio. Return ONLY valid JSON "
     "(no markdown fences) in this shape:\n"
-    '{"title":"...","subtitle":"...","palette":"paper|ink|forest|swiss|slate","cover_image":"2-4 word photo search","closing_image":"2-4 word photo search",'
-    '"slides":[{"layout":"cards|stats|chart|process|compare|statement","title":"...","image":"2-4 word photo search or empty","points":[".."],"notes":"what to say, 2 sentences"}]}\n'
+    '{"title":"...","subtitle":"...","palette":"paper|ink|forest|swiss|slate|noir|plum|sand|mist","cover_image":"2-4 word photo search","closing_image":"2-4 word photo search",'
+    '"slides":[{"layout":"cards|stats|chart|process|compare|statement|timeline|triptych|section|diagram|grid","title":"...","image":"2-4 word photo search or empty","points":[".."],"notes":"what to say, 2 sentences"}]}\n'
     "Palette: paper = warm cream (general/education/culture), ink = dark + amber (tech, cinematic), forest = green (nature, energy, agriculture), "
-    "swiss = white + red (business, bold), slate = teal (science, engineering, health).\n"
+    "swiss = white + red (business, bold), slate = teal (science, engineering, health), noir = black + gold (premium, classy, keynotes), plum = deep plum + rose-gold (creative, fashion), "
+    "sand = cream + deep green (calm, sustainability), mist = soft grey + dusty purple (modern minimal).\n"
     "Photo search phrases must be CONCRETE things a camera can see (e.g. \"solar panels rooftop\", \"circuit board close up\", \"students laboratory\"), "
     "never abstract words. Give \"image\" only to cards/statement slides where a photo helps; leave it empty for stats, chart, process and compare slides.\n"
     "Per layout:\n"
@@ -58,6 +64,14 @@ OUTLINE_PROMPT = (
     ' - process: "steps":[{"title":"2-3 words","text":"max 12 words"}] 3 to 5 ordered steps\n'
     ' - compare: "left":{"title":"..","points":[".."]}, "right":{"title":"..","points":[".."]} 2-3 points each\n'
     ' - statement: "points":["one bold sentence, max 18 words"]\n'
+    ' - timeline: "steps":[{"when":"year/phase/step label, max 3 words","title":"2-4 words","text":"max 12 words"}] 4 or 5 items in true order\n'
+    ' - triptych: "items":[{"title":"2-3 words","text":"max 14 words","image":"2-4 word concrete photo search"}] exactly 3 items\n'
+    ' - diagram: a block/flow diagram of how the thing works: "nodes":[{"label":"1-3 words","sub":"max 6 words"}] 3 to 5 nodes in flow order (inputs -> processing -> outputs), plus "points" (1-2 takeaways). BEST for hardware, software, systems, workflows\n'
+    ' - grid: "items":[{"title":"2-3 words","text":"max 14 words"}] 4 or 6 items (features, modules, benefits, components)\n'
+    ' - section: a bold chapter divider: "points":["one short line introducing the next part"]; use at most once, only in decks of 8+ slides\n'
+    "QUALITY BAR: write like a sharp engineer-presenter, not a brochure. Every slide says something specific from the info (component names, modes, numbers, trade-offs, why it matters). "
+    "Never write filler like 'cutting-edge', 'seamless', 'revolutionary' or 'in today's world'. Prefer visual layouts: at least two thirds of slides must be diagram, grid, stats, timeline, triptych, process, compare or chart; use plain cards at most twice. "
+    "For a technical project include a diagram slide (architecture / how it works) and, where the info allows, a compare (before vs after, or option A vs B) and a results/next-steps slide.\n"
     "Rules: exactly %d content slides (not counting title, contents and closing). Mix layouts; never two identical layouts in a row. "
     "Titles are 2-6 words and say something (\"Why students need open data\" beats \"Overview\"). Use ONLY facts from the info; never invent numbers, "
     "names or results. If the info is just a short topic, write accurate general content without made-up statistics.\n"
@@ -105,6 +119,29 @@ def _clean_slide(s):
         s["steps"] = st
         if len(st) < 3:
             lay = "cards"
+    if lay == "timeline":
+        st = [x for x in (s.get("steps") or []) if isinstance(x, dict) and x.get("title")][:5]
+        if len(st) < 3:
+            lay = "process" if len(s["points"]) >= 3 else "cards"
+            st = [{"title": " ".join(p.split()[:3]), "text": p} for p in s["points"]][:5]
+        s["steps"] = st
+    if lay == "diagram":
+        nd = [x for x in (s.get("nodes") or []) if isinstance(x, dict) and x.get("label")][:5]
+        if len(nd) < 3:
+            lay = "cards"
+        s["nodes"] = nd
+    if lay == "grid":
+        it = [x for x in (s.get("items") or []) if isinstance(x, dict) and x.get("title")][:6]
+        if len(it) < 4:
+            lay = "cards"
+        s["items"] = it
+    if lay == "triptych":
+        it = [x for x in (s.get("items") or []) if isinstance(x, dict) and x.get("title")][:3]
+        if len(it) < 3:
+            lay = "cards"
+        s["items"] = it
+    if lay == "section" and not s["points"]:
+        s["points"] = [""]
     if lay == "compare":
         l, r = s.get("left") or {}, s.get("right") or {}
         if not (l.get("points") and r.get("points")):
@@ -121,7 +158,7 @@ def make_outline(brain, info, n):
     try:
         msgs = [{"role": "system", "content": "You are a precise presentation designer. Output JSON only."},
                 {"role": "user", "content": OUTLINE_PROMPT % (n, info[:6000])}]
-        raw = "".join(e[1] for e in brain.stream(msgs, num_predict=3200) if e[0] == "text")
+        raw = "".join(e[1] for e in brain.stream(msgs, num_predict=5000) if e[0] == "text")
         d = _json_from(raw)
         if d.get("slides"):
             d["slides"] = [_clean_slide(s) for s in d["slides"] if isinstance(s, dict)]
@@ -243,6 +280,18 @@ def _bullets(slide, x, y, w, points, size, gap=0.2, color=None):
 def slide_title(prs, d, photo):
     s = prs.slides.add_slide(prs.slide_layouts[6])
     _bg(s)
+    if P["dark"]:                                                     # cinematic cover: full-bleed photo (or quiet rings), hairline frame, big serif title
+        if photo:
+            _pic_fill(s, photo[0], 0, 0, W_IN, H_IN)
+            _rect(s, 0, 0, W_IN, H_IN, "000000", alpha=62)
+        else:
+            _rings(s, 8.4, 0.9, 5.6, P["rule"])
+        _rect(s, 0.45, 0.45, W_IN - 0.9, H_IN - 0.9, None, line=P["accent"], line_w=0.75)
+        _kicker(s, 1.0, 1.5, "%s  ·  %s" % ((d.get("kicker") or "Presentation"), time.strftime("%Y")))
+        _text(s, 1.0, 2.0, 9.0, 3.0, d.get("title", "Presentation"), 60 if len(d.get("title", "")) < 24 else 46, P["ink"], True, HEAD, line_spacing=0.92)
+        _rect(s, 1.0, 5.15, 1.2, 0.05, P["accent"])
+        _text(s, 1.0, 5.4, 7.5, 1.2, d.get("subtitle", ""), 18, P["muted"] if not photo else "E8E4EE", False, BODY, line_spacing=1.1)
+        return s
     if photo:
         _pic_fill(s, photo[0], 7.4, 0, W_IN - 7.4, H_IN)
     else:
@@ -447,8 +496,131 @@ def slide_end(prs, d, photo, credits):
     return s
 
 
+def slide_section(prs, sd, i, idx, total, deck_title, photo=None):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _bg(s, P["panel"] if P["dark"] else P["ink"])
+    fg = P["ink"] if P["dark"] else P["bg"]
+    _text(s, 0.7, 0.2, 7, 5.6, "%02d" % i, 300, P["accent"], True, HEAD, line_spacing=0.8)
+    _rect(s, 0.9, 5.2, 1.2, 0.05, P["accent"])
+    _text(s, 0.9, 5.45, 11, 1.1, sd.get("title", ""), 40, fg, True, HEAD, line_spacing=0.95)
+    line = (sd.get("points") or [""])[0]
+    if line:
+        _text(s, 0.9, 6.4, 10, 0.5, line, 16, P["muted"] if P["dark"] else P["rule"], False, BODY)
+    _text(s, W_IN - 1.7, 7.05, 1.0, 0.25, "%02d / %02d" % (idx, total), 9, P["muted"], False, BODY, PP_ALIGN.RIGHT)
+    return s
+
+
+def slide_timeline(prs, sd, i, idx, total, deck_title, photo=None):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _bg(s)
+    _kicker(s, 0.9, 0.95, "%02d — Timeline" % i)
+    _text(s, 0.9, 1.4, 11.5, 1.2, sd.get("title", ""), 34, P["ink"], True, HEAD, line_spacing=0.95)
+    st = (sd.get("steps") or [])[:5]
+    n = max(1, len(st))
+    x0, x1, y = 1.1, W_IN - 1.1, 3.75
+    _rect(s, x0, y, x1 - x0, 0.03, P["rule"])
+    col = (x1 - x0) / n
+    for k, t in enumerate(st):
+        cx = x0 + col * k
+        _rect(s, cx, y - 0.14, 0.3, 0.3, P["accent"], shape=MSO_SHAPE.OVAL)
+        _text(s, cx, y - 0.78, col - 0.2, 0.4, str(t.get("when") or "%02d" % (k + 1)), 20, P["accent"], True, HEAD)
+        _text(s, cx, y + 0.45, col - 0.3, 0.8, t.get("title", ""), 20, P["ink"], True, BODY, line_spacing=1.0)
+        _text(s, cx, y + 1.25, col - 0.3, 1.6, t.get("text", ""), 15, P["muted"], False, BODY, line_spacing=1.1)
+    _footer(s, idx, total, deck_title)
+    return s
+
+
+def slide_triptych(prs, sd, i, idx, total, deck_title, photos=None):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _bg(s)
+    _kicker(s, 0.9, 0.7, "%02d — Highlights" % i)
+    _text(s, 0.9, 1.05, 11.5, 0.9, sd.get("title", ""), 30, P["ink"], True, HEAD, line_spacing=0.95)
+    gap, cw = 0.35, (W_IN - 1.8 - 0.7) / 3
+    for k, it in enumerate((sd.get("items") or [])[:3]):
+        x = 0.9 + k * (cw + gap)
+        ph = (photos or {}).get(k)
+        if ph:
+            _pic_fill(s, ph[0], x, 2.15, cw, 2.55)
+        else:
+            _rect(s, x, 2.15, cw, 2.55, P["panel"])
+            _text(s, x + 0.25, 2.2, cw, 2.4, "%02d" % (k + 1), 90, P["rule"] if not P["dark"] else P["rule"], True, HEAD)
+        _rect(s, x, 4.85, 0.5, 0.04, P["accent"])
+        _text(s, x, 5.0, cw, 0.5, it.get("title", ""), 19, P["ink"], True, HEAD)
+        _text(s, x, 5.5, cw, 1.3, it.get("text", ""), 13.5, P["muted"], False, BODY, line_spacing=1.1)
+    _footer(s, idx, total, deck_title)
+    return s
+
+
+def slide_diagram(prs, sd, i, idx, total, deck_title, photo=None):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _bg(s)
+    _kicker(s, 0.9, 0.8, "%02d — How it works" % i)
+    _text(s, 0.9, 1.2, 11.5, 1.0, sd.get("title", ""), 32, P["ink"], True, HEAD, line_spacing=0.95)
+    nodes = (sd.get("nodes") or [])[:5]
+    n = max(1, len(nodes))
+    gap = 0.55
+    bw = (W_IN - 1.8 - gap * (n - 1)) / n
+    y, bh = 2.7, 1.9
+    for k, nd in enumerate(nodes):
+        x = 0.9 + k * (bw + gap)
+        hero = (k == n // 2)
+        _rect(s, x, y, bw, bh, P["accent"] if hero else P["panel"], shape=MSO_SHAPE.ROUNDED_RECTANGLE, line=None if hero else P["rule"], line_w=1.0)
+        fg = P["on_accent"] if hero else P["ink"]
+        _text(s, x + 0.2, y + 0.18, 0.8, 0.5, "%02d" % (k + 1), 14, fg, True, BODY, spacing=200)
+        _text(s, x + 0.2, y + 0.65, bw - 0.4, 0.6, nd.get("label", ""), 20, fg, True, HEAD, line_spacing=0.95)
+        if nd.get("sub"):
+            _text(s, x + 0.2, y + 1.25, bw - 0.4, 0.6, nd["sub"], 12, fg if hero else P["muted"], False, BODY, line_spacing=1.05)
+        if k < n - 1:
+            ax = x + bw + 0.08
+            _rect(s, ax, y + bh / 2 - 0.02, gap - 0.26, 0.04, P["accent"])
+            _rect(s, ax + gap - 0.34, y + bh / 2 - 0.12, 0.22, 0.24, P["accent"], shape=MSO_SHAPE.ISOSCELES_TRIANGLE).rotation = 90
+    pts = (sd.get("points") or [])[:2]
+    if pts:
+        _rect(s, 0.9, 5.15, 11.5, 0.01, P["rule"])
+        _bullets(s, 0.9, 5.4, 11.3, pts, 17, gap=0.12)
+    _footer(s, idx, total, deck_title)
+    return s
+
+
+def slide_grid(prs, sd, i, idx, total, deck_title, photo=None):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _bg(s)
+    _kicker(s, 0.9, 0.7, "%02d — At a glance" % i)
+    _text(s, 0.9, 1.05, 11.5, 0.9, sd.get("title", ""), 30, P["ink"], True, HEAD, line_spacing=0.95)
+    items = (sd.get("items") or [])[:6]
+    cols = 3 if len(items) > 4 else 2
+    rows = -(-len(items) // cols)
+    gx, gy = 0.3, 0.3
+    cw = (W_IN - 1.8 - gx * (cols - 1)) / cols
+    ch = min(2.2, (6.6 - 2.1 - gy * (rows - 1)) / rows)
+    for k, it in enumerate(items):
+        x, y = 0.9 + (k % cols) * (cw + gx), 2.1 + (k // cols) * (ch + gy)
+        _rect(s, x, y, cw, ch, P["panel"], shape=MSO_SHAPE.ROUNDED_RECTANGLE, line=P["rule"], line_w=0.75)
+        _rect(s, x + 0.25, y + 0.25, 0.5, 0.5, P["accent"], shape=MSO_SHAPE.OVAL)
+        _text(s, x + 0.25, y + 0.3, 0.5, 0.4, "%d" % (k + 1), 15, P["on_accent"], True, BODY, PP_ALIGN.CENTER)
+        _text(s, x + 0.95, y + 0.27, cw - 1.15, 0.5, it.get("title", ""), 18, P["ink"], True, HEAD, line_spacing=0.95)
+        _text(s, x + 0.25, y + 0.95, cw - 0.5, ch - 1.0, it.get("text", ""), 13.5, P["muted"], False, BODY, line_spacing=1.1)
+    _footer(s, idx, total, deck_title)
+    return s
+
+
+def _fade(slide):
+    """Soft fade transition between slides."""
+    from lxml import etree
+    ns = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    el = slide._element
+    if el.find("{%s}transition" % ns) is None:
+        tr = etree.Element("{%s}transition" % ns, spd="med")
+        etree.SubElement(tr, "{%s}fade" % ns)
+        anchor = el.find("{%s}clrMapOvr" % ns)
+        if anchor is not None:
+            anchor.addnext(tr)
+        else:
+            el.find("{%s}cSld" % ns).addnext(tr)
+
+
 LAYOUTS = {"cards": slide_cards, "stats": slide_stats, "chart": slide_chart, "process": slide_process,
-           "compare": slide_compare, "statement": slide_statement}
+           "compare": slide_compare, "statement": slide_statement, "section": slide_section, "diagram": slide_diagram, "grid": slide_grid, "timeline": slide_timeline, "triptych": slide_triptych}
 
 
 def build_pptx(outline, path, palette="paper", photos=None):
@@ -470,7 +642,9 @@ def build_pptx(outline, path, palette="paper", photos=None):
     for i, sd in enumerate(slides):
         fn = LAYOUTS.get(sd.get("layout", "cards"), slide_cards)
         ph = photos.get("s%d" % i)
-        if fn in (slide_cards, slide_statement):
+        if fn is slide_triptych:
+            s = fn(prs, sd, i + 1, idx, total, deck_title, {k: photos.get("s%d_%d" % (i, k)) for k in range(3)})
+        elif fn in (slide_cards, slide_statement):
             s = fn(prs, sd, i + 1, idx, total, deck_title, ph) if fn is slide_cards else fn(prs, sd, i + 1, idx, total, deck_title, ph)
         else:
             s = fn(prs, sd, i + 1, idx, total, deck_title)
@@ -478,6 +652,8 @@ def build_pptx(outline, path, palette="paper", photos=None):
             s.notes_slide.notes_text_frame.text = str(sd["notes"])
         idx += 1
     slide_end(prs, outline, photos.get("closing"), credits)
+    for sl in prs.slides:
+        _fade(sl)
     prs.save(str(path))
     return path
 
@@ -527,6 +703,8 @@ def parse_request(text):
 
 
 def make_deck(brain, info, n=8, log=print, say=None, style_hint="", photos=True):
+    import aura_models
+    brain = aura_models.wrap(brain)
     outline = make_outline(brain, info, n)
     folder = aura_creations.project_dir("presentation", outline.get("title", "deck"))
     path = folder / (re.sub(r"[^\w\- ]+", "", outline.get("title", "presentation")).strip()[:48] + ".pptx")
@@ -545,6 +723,10 @@ def make_deck(brain, info, n=8, log=print, say=None, style_hint="", photos=True)
             for i, sd in enumerate(outline.get("slides", [])):
                 if sd.get("layout") in ("cards", "statement") and sd.get("image"):
                     q["s%d" % i] = sd["image"]
+                if sd.get("layout") == "triptych":
+                    for k, it in enumerate(sd.get("items", [])[:3]):
+                        if it.get("image"):
+                            q["s%d_%d" % (i, k)] = it["image"]
             try:
                 found = aura_images.fetch_many(q, folder / "photos")
             except Exception as e:

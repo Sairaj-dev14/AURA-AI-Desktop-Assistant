@@ -50,6 +50,8 @@ def _fmt_dur(secs):
     return " ".join(parts) or "0 seconds"
 
 
+_WEB_ONLY = {"youtube", "google", "gmail", "chatgpt", "claude", "gemini", "perplexity", "github", "drive", "google drive", "google docs",
+             "google sheets", "google slides", "calendar", "google calendar", "google maps", "wikipedia", "reddit", "amazon", "flipkart", "youtube music", "maps", "twitter", "x", "linkedin"}
 _PROTOCOL_APPS = {"whatsapp": "whatsapp:", "whatsapp desktop": "whatsapp:", "telegram": "tg:", "discord": "discord:",
                   "teams": "msteams:", "microsoft teams": "msteams:", "skype": "skype:", "slack": "slack:", "zoom": "zoommtg:"}
 
@@ -250,6 +252,11 @@ class Actions:
             self._start(scheme)
             ctx.last_kind, ctx.last_target = "open", key
             return "Opening %s." % ("WhatsApp" if key.startswith("whats") else key.title())
+        if not browser and key not in _WEB_ONLY:                              # an installed app beats its website (Spotify, Netflix, Notion...)
+            ent, sc = self.apps.find_scored(APP_ALIASES.get(key, key))
+            if ent and sc >= 84 and self.apps.launch(ent):
+                ctx.last_kind, ctx.last_target = "open", key
+                return "Opening %s." % ent["name"]
         if key in SITES:
             url = SITES[key]
             self._open_url(url, browser)
@@ -267,6 +274,12 @@ class Actions:
         if entry and self.apps.launch(entry):
             ctx.last_kind, ctx.last_target = "open", key
             return "Opening %s." % entry["name"]
+        if self.apps.stale(1) or not self.apps.entries:                     # maybe it was installed after the last scan: rescan once, then retry
+            self.apps.refresh_sync(25)
+            entry = self.apps.find(APP_ALIASES.get(key, key))
+            if entry and self.apps.launch(entry):
+                ctx.last_kind, ctx.last_target = "open", key
+                return "Opening %s." % entry["name"]
         # browsers / PATH executables (before the index finishes building on first run)
         bp = _browser_path(key)
         if bp:
@@ -289,6 +302,9 @@ class Actions:
             return "%s isn't installed, so I opened the web version." % ("WhatsApp" if key.startswith("whats") else key.title())
         if os.getenv("AURA_START_FALLBACK") == "1" and 0 < len(raw.split()) <= 3 and re.fullmatch(r"[\w .&'+-]+", raw):
             return self._start_menu_open(raw)                      # opt-in only: it pops the Start/Search box
+        close = self.apps.suggest(raw)
+        if close:
+            return "I couldn't find %s. Did you mean %s?" % (raw, " or ".join(close[:2]))
         return "I couldn't find an app called %s." % raw
 
     def _start_menu_open(self, name):

@@ -23,7 +23,16 @@ import aura_winapi                # noqa: E402
 aura_winapi.dpi_aware()           # must run before Tk exists
 
 from aura_engine import Engine    # noqa: E402
-from aura_ui import AuraUI        # noqa: E402
 
 if __name__ == "__main__":
-    AuraUI(Engine, background=BACKGROUND).run()
+    ui = None
+    if os.getenv("AURA_UI", "").lower() != "classic":          # new 3D gold interface; AURA_UI=classic in .env brings back the old window
+        try:
+            from aura_ui_web import AuraWebUI
+            ui = AuraWebUI(Engine, background=BACKGROUND)
+        except Exception as e:
+            print("New interface unavailable, using the classic window:", repr(e))
+    if ui is None:
+        from aura_ui import AuraUI
+        ui = AuraUI(Engine, background=BACKGROUND)
+    ui.run()

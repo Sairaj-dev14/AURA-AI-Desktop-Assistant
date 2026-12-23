@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "AURA YouTube Skip",
+  "version": "1.0",
+  "description": "Clicks YouTube's own Skip button the moment it appears.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*", "https://music.youtube.com/*"],
+      "js": ["skip.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

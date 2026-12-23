@@ -132,7 +132,7 @@ def clean_for_speech(t):
     t = _URL.sub("link", t)
     t = _MD.sub("", t)
     t = t.replace("°C", " degrees Celsius").replace("°F", " degrees Fahrenheit")
-    t = re.sub(r"[^\w\s.,!?;:'\-%$/()+&@₹]", " ", t)       # drops emoji / symbols SAPI would spell out
+    t = re.sub(r"[^\w\s\u0900-\u097F.,!?;:'\-%$/()+&@₹]", " ", t)       # drops emoji / symbols SAPI would spell out (keeps Devanagari)
     t = re.sub(r"\bAURA\b", "Aura", t)
     return re.sub(r"\s+", " ", t).strip()
 
@@ -140,7 +140,7 @@ def clean_for_speech(t):
 class SentenceChunker:
     """Turns a token stream into speakable chunks. The first chunk is released
     early (short sentence or a clause break) so AURA starts talking sooner."""
-    _END = re.compile(r"[.!?]+[\"')\]]*\s|\n+")
+    _END = re.compile(r"(?:[.!?\u0964]+[\"')\]]*\s)|\n+")
     _CLAUSE = re.compile(r"[,;:]\s")
 
     def __init__(self, first_min=10, min_len=28):

@@ -11,9 +11,3 @@ __pycache__/
 .vscode/
 _backup_*/
 _archive/
-
-# Environment secrets
-.env*
-!.env.example
-*.pem
-*.key
