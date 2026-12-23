@@ -134,7 +134,19 @@ def build_site(content, folder, imgs=None):
     return folder / "index.html"
 
 
-def make_site(brain, info, log=print):
+def make_site(brain, info, log=print, style_hint=""):
+    import aura_models
+    brain = aura_models.wrap(brain)
+    if brain.strong() and not re.search(r"\b(simple|basic|template|quick)\b", style_hint or "", re.I):
+        try:                                                              # bespoke page written by the chosen model + AURA's motion kit
+            import aura_studio
+            got = aura_studio.make_studio_site(brain, info, style_hint, log)
+            if got:
+                path, meta = got
+                log("Website: %s direction, written by %s." % (meta["direction"], meta["model"]))
+                return path, {"title": meta["brand"], "brand": meta["brand"]}
+        except Exception as e:
+            print("studio site failed, using the template:", repr(e)[:120])
     content = make_content(brain, info)
     folder = aura_creations.project_dir("website", content.get("brand") or "site")
     imgs = {}

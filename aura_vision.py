@@ -109,7 +109,41 @@ class Vision:
                 except Exception:
                     pass
 
-    def ocr_lines(self, max_side=1200, region=None):
+    def snap(self):
+        """Instant grab of the window you're looking at (called on key-down, before AURA's own card appears). Returns a handle for prefetch()."""
+        import mss
+        import numpy as np
+        title, app = self._active()
+        region = self._window_region()
+        with mss.mss() as sct:
+            mon = sct.monitors[1]
+            box = ({"left": region[0], "top": region[1], "width": region[2], "height": region[3]} if region else mon)
+            img = np.ascontiguousarray(np.array(sct.grab(box))[:, :, :3])
+        return {"img": img, "box": box, "region": region, "title": title, "app": app, "t": time.time()}
+
+    def prefetch(self, snap):
+        """OCR the snapshot while you are still talking, so the answer starts the instant you let go."""
+        def go():
+            try:
+                lines = self.ocr_lines(region=snap["region"], shot=(snap["img"], snap["box"]))
+                snap["text"] = self.screen_text(6000, lines)
+            except Exception as e:
+                print("prefetch:", repr(e)[:80])
+                snap["text"] = ""
+            snap["done"] = True
+        self._pf = snap
+        threading.Thread(target=go, daemon=True).start()
+
+    def prefetched(self, wait=4.0):
+        s = getattr(self, "_pf", None)
+        if not s or time.time() - s["t"] > 40:
+            return None
+        t0 = time.time()
+        while not s.get("done") and time.time() - t0 < wait:
+            time.sleep(0.03)
+        return s if s.get("done") and len(s.get("text", "")) >= 25 else None
+
+    def ocr_lines(self, max_side=1200, region=None, shot=None):
         """Text with positions (screen pixels) in reading order. region=(left, top, w, h) limits it to one window.
         ~0.3-1 s, no LLM. The taskbar band is ignored when reading the whole screen."""
         import mss
@@ -117,11 +151,14 @@ class Vision:
         eng = _ocr_engine()
         if eng is None:
             return []
-        with mss.mss() as sct:
-            mon = sct.monitors[1]
-            box = ({"left": region[0], "top": region[1], "width": region[2], "height": region[3]} if region else mon)
-            shot = sct.grab(box)
-        img = np.ascontiguousarray(np.array(shot)[:, :, :3])
+        if shot is not None:
+            img, box = shot
+        else:
+            with mss.mss() as sct:
+                mon = sct.monitors[1]
+                box = ({"left": region[0], "top": region[1], "width": region[2], "height": region[3]} if region else mon)
+                grabbed = sct.grab(box)
+            img = np.ascontiguousarray(np.array(grabbed)[:, :, :3])
         H, W = img.shape[:2]
         k = min(1.0, max_side / max(W, H))
         if k < 1.0:
@@ -241,26 +278,45 @@ class Vision:
         gist = "You're in %s%s. " % (app.title() or "a window", (", on " + title[:60]) if title else "")
         return gist + ("I can read: " + "; ".join(good) + "." if good else "")
 
-    def describe_stream(self, question):
+    def describe_stream(self, question, rich=False):
         """Text questions about the screen are answered from OCR (fast); only questions about pictures,
         colours or layout (or an unreadable screen) go to the slow vision model."""
         if not _VISUAL.search(question) and self.ocr_ok():
             try:
-                text, title, app = self.read_screen(question)
+                pf = self.prefetched() if rich else None
+                if pf:
+                    text, title, app = pf["text"], pf["title"], pf["app"]
+                elif rich:
+                    with self._clear_own():
+                        lines = self.ocr_lines(region=self._window_region())
+                        title, app = self._active()
+                    text = self.screen_text(6000, lines)
+                else:
+                    text, title, app = self.read_screen(question)
             except Exception as e:
                 print("OCR ERROR:", repr(e))
                 text, title, app = "", "", ""
             if len(text) >= 25:
                 if _GENERIC.match(question.strip()):
                     return iter([("text", self._gist(title, app, text))])
+                if rich:
+                    system = ("You are AURA, a sharp assistant looking at the user's screen. You get the OCR text of the screen (noisy, reading order) "
+                              "and the window title. Answer the user's question directly. Start with the answer or your pick in one plain sentence, "
+                              "then at most 3 short bullets (- ) with **bold** key names or numbers. Homework or quiz: give the answer, then one line of why. "
+                              "Choosing between options on the page: pick one and say why. No preamble, no 'based on the screen'.")
+                    user = "Window: %s (%s)\nScreen text:\n%s\n\nQuestion: %s" % (title, app, text, question)
+                    return self.brain.stream([{"role": "system", "content": system}, {"role": "user", "content": user}], num_predict=500,
+                                             model=(cfg.CLOUD_MODEL if self.brain.cloud_on() else None))
                 system = ("You are AURA's screen reader. You get the OCR text of the user's screen in reading order (it may be noisy) "
                           "and the active window. Answer the question briefly in one to three spoken sentences, plain text, "
                           "using only what is on screen.")
                 user = "Active window: %s (%s)\nScreen text:\n%s\n\nQuestion: %s" % (title, app, text, question)
                 return self.brain.stream([{"role": "system", "content": system}, {"role": "user", "content": user}], num_predict=200)
+        pf = self.prefetched(0.1) if rich else None
         b64 = self.capture_b64()
         system = ("You are AURA's vision module. Answer using only what is visible in the screenshot. "
-                  "Be brief: one to three spoken sentences, no markdown, no lists.")
+                  + ("Start with the answer or pick in one plain sentence, then at most 3 short bullets with **bold** key names." if rich
+                     else "Be brief: one to three spoken sentences, no markdown, no lists."))
         msgs = [{"role": "system", "content": system},
                 {"role": "user", "content": question, "images": [b64]}]
         return self.brain.stream(msgs, model=cfg.VISION_MODEL, num_predict=160, keep_alive="3m")

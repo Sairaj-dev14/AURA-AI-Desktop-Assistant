@@ -11,6 +11,7 @@ WhisperRefiner: faster-whisper second opinion for commands the instant router co
 import difflib
 import json
 import math
+import os
 import queue
 import re
 import threading
@@ -20,7 +21,7 @@ from collections import deque
 import aura_config as cfg
 
 IGNORED = {"hey", "yeah", "yes", "no", "ah", "uh", "hmm", "um", "okay", "ok", "the", "a", "huh", "oh", "uh huh", "mm"}
-BARGE_WORDS = ["aura", "aurora", "stop", "wait", "hold on", "cancel", "enough", "quiet", "pause", "shut up", "[unk]"]
+BARGE_WORDS = ["aura", "stop", "wait", "hold on", "cancel", "enough", "quiet", "shut up", "[unk]"]
 MIN_SPK_FRAMES = 100          # ~1 s of speech is needed for a reliable voiceprint comparison
 
 
@@ -63,6 +64,12 @@ class VoiceListener:
         self.router_hit = None                  # engine: fn(text) -> True when the instant router understands it
         self.is_command = None                  # engine: fn(text) -> does this sound like a command / question for AURA?
         self.music_playing = None               # engine: fn() -> is another app playing sound?
+        self.ptt = False                        # hold-to-talk is down: everything heard belongs to the command
+        self._ptt_parts, self._ptt_last, self._dg = [], 0.0, None
+        self._barge_seen = 0.0
+        self.on_level, self._lvl_t = None, 0.0
+        self.on_live = None                     # engine: fn(text) live transcript while the key is held
+        self.on_ptt_done = None                 # engine: fn(text) called after release with the whole sentence
         self.strict = False                     # "sing mode": only react after the wake word
         self._noise = deque(maxlen=8)
         self.echo_texts = deque(maxlen=8)       # (time, text) of recent AURA speech
@@ -85,6 +92,7 @@ class VoiceListener:
         self._running = False
 
     def mute(self):
+        self._muted_at = time.time()
         self.muted.set()
 
     def unmute(self):
@@ -163,7 +171,9 @@ class VoiceListener:
             routed = bool(self.router_hit(text)) if self.router_hit else False
         except Exception:
             pass
-        if self._music():
+        if self.mode == "lockin":
+            ok = n >= 1                                # lock-in means every sentence is a command, music or not
+        elif self._music():
             ok = routed and n <= 7                     # music playing: only clear commands ("pause", "volume down", "next")
         elif self.mode == "casual":
             ok = self.addressed_score(text, routed) >= 1
@@ -280,10 +290,13 @@ class VoiceListener:
         t, now = text.lower().strip(), time.time()
         if len(t) < 6:
             return False
-        recent = " ".join(p.lower() for ts, p in self.echo_texts if now - ts < 15)
+        recent = " ".join(p.lower() for ts, p in self.echo_texts if now - ts < 25)
         if not recent:
             return False
-        return t in recent or difflib.SequenceMatcher(None, t, recent).find_longest_match(0, len(t), 0, len(recent)).size >= 0.8 * len(t)
+        if t in recent or difflib.SequenceMatcher(None, t, recent).find_longest_match(0, len(t), 0, len(recent)).size >= 0.8 * len(t):
+            return True
+        words, heard = re.findall(r"[a-z0-9']+", t), set(re.findall(r"[a-z0-9']+", recent))
+        return len(words) >= 3 and sum(1 for w in words if w in heard) >= 0.75 * len(words)      # her own voice, transcribed a bit differently
 
     def _speaker_ok(self, spk, frames):
         if not (self.voiceprint and self.lock_on and spk):
@@ -295,12 +308,16 @@ class VoiceListener:
             self._note("(ignored: not your voice)")
         return ok
 
-    def _final(self, text, audio, spk=None, frames=0):
+    def _final(self, text, audio, spk=None, frames=0, trusted=False):
         if self._enroll is not None:
             if spk and frames >= MIN_SPK_FRAMES:
                 self._enroll["vecs"].append(spk)
             return
         if not text:
+            return
+        if self.ptt:                                                # hold-to-talk: no wake word, no gating, no echo guesses
+            self._ptt_parts.append(text)
+            self._ptt_last = time.time()
             return
         if self._is_echo(text):
             return
@@ -314,30 +331,100 @@ class VoiceListener:
                 return
             c = cmd if found else text
             if c.strip().lower() in IGNORED or len(c.strip()) < 3:
+                self._note('(too short to be a command: "%s")' % c.strip()[:30])
                 return
             if not found and not self._accept_unprompted(c):
                 self._second_look(c, audio)
                 return
-            self._dispatch(c, audio)
+            self._dispatch(c, None if trusted else audio)
         elif found:
             if time.time() >= self.awake_until:
                 self._wake()
             if cmd:
-                self._dispatch(cmd, audio)
+                self._dispatch(cmd, None if trusted else audio)
             else:
                 self.awake_until = time.time() + 7.0      # just "Aura": wait for the next sentence
         elif time.time() < self.awake_until and not self.strict:
             if self._accept_unprompted(text.strip()):
-                self._dispatch(text.strip(), audio)
+                self._dispatch(text.strip(), None if trusted else audio)
 
-    def _barge_check(self, kw):
-        """kw: partial/final text from the keyword recogniser while AURA is speaking."""
-        if not kw:
+    def ptt_down(self):
+        self._ptt_parts, self._ptt_last = [], 0.0
+        self.ptt = True
+        self.muted.clear()
+
+    def ptt_up(self):
+        """Key released: let the recogniser finish the last words, then hand over the whole sentence."""
+        def finish():
+            t0 = time.time()
+            try:
+                if self._dg is not None:
+                    self._dg.flush()
+            except Exception:
+                pass
+            while time.time() - t0 < 2.2:
+                time.sleep(0.05)
+                if time.time() - t0 > 0.35 and (self._ptt_parts and time.time() - self._ptt_last > 0.45):
+                    break
+            self.ptt = False
+            text = " ".join(self._ptt_parts).strip()
+            self._ptt_parts = []
+            if self.on_ptt_done:
+                self.on_ptt_done(text)
+        threading.Thread(target=finish, daemon=True).start()
+
+    def _barge_check(self, kw, final=False):
+        """kw: text from the keyword recogniser while AURA is speaking. Her own voice used to be decoded as "wait" / "stop" and cut her off
+        mid-sentence, so a barge-in now needs a CLEAN stop phrase: only barge words (no [unk] noise), at most 3 words, heard twice 0.3 s apart (or as a final)."""
+        if not kw or os.getenv("AURA_BARGE", "0") != "1":
             return False
-        spoken = self.speaking_text().lower()
-        hit = [w for w in BARGE_WORDS if w != "[unk]" and w in kw.split() or (" " in w and w in kw)]
-        hit = [w for w in hit if w not in spoken]            # the word is part of what AURA herself is saying
-        return bool(hit)
+        toks = kw.split()
+        vocab = {w for p in BARGE_WORDS if p != "[unk]" for w in p.split()}
+        if not toks or len(toks) > 3 or "[unk]" in toks or any(t not in vocab for t in toks):
+            self._barge_seen = 0.0
+            return False
+        spoken = self.speaking_text().lower().split()
+        if all(t in spoken for t in toks):                  # the words are part of what AURA herself is saying
+            return False
+        now = time.time()
+        if final:
+            return True
+        if self._barge_seen and 0.3 <= now - self._barge_seen <= 2.0:
+            self._barge_seen = 0.0
+            return True
+        if not self._barge_seen or now - self._barge_seen > 2.0:
+            self._barge_seen = now
+        return False
+
+    @staticmethod
+    def _plain(text):
+        """Deepgram returns 'Aura, open Chrome.' - the router and wake word expect plain lowercase words."""
+        t = text.lower().replace("\u2019", "'")
+        t = re.sub(r"(?<=\d)[,](?=\d{3}\b)", "", t)                    # 1,000 -> 1000
+        t = t.replace("\u0964", " ")                                      # Hindi full stop
+        t = re.sub(r"[^\w\s\u0900-\u097F'@.\-]", " ", t)                # drop , ! ? ; : quotes etc. (keep Devanagari)
+        if re.search(r"[\u0900-\u097F]", t):
+            import aura_lang
+            t = aura_lang.fix_wake(t)
+        t = re.sub(r"\.(?=\s|$)", " ", t)                                 # sentence dots only; keep 3.5 and name@gmail.com
+        return re.sub(r"\s+", " ", t).strip(" -")
+
+    # ---- Deepgram Nova-3 (streaming cloud recogniser): its finals are accurate enough that the engine skips the slow second transcription
+    def _dg_interim(self, text):
+        if self.on_live:
+            self.on_live(" ".join((self._ptt_parts if self.ptt else []) + [self._plain(text)]).strip())
+        if not self.muted.is_set():
+            self._partial(self._plain(text))
+
+    def _dg_final(self, text):
+        audio = b"".join(self._buf)
+        self._buf.clear()
+        if self.muted.is_set() or self._enroll is not None:
+            return
+        text = self._plain(text)
+        if text:
+            self.on_note('(heard: "%s")' % text[:90])
+            self._final(text, audio, None, 0, trusted=True)
 
     def _run(self):
         try:
@@ -369,6 +456,20 @@ class VoiceListener:
                 spk = load_spk()
             rec = make_rec()
             kw = KaldiRecognizer(model, self.samplerate, json.dumps(BARGE_WORDS))
+            dg, on_dg = None, False
+            try:
+                import aura_deepgram
+                if aura_deepgram.available() and cfg.STT_ENGINE != "vosk":
+                    dg = aura_deepgram.DeepgramStream(self._dg_interim, self._dg_final, self._note, self.samplerate)
+                    try:
+                        import aura_lang
+                        dg.lang = aura_lang.stt_code()
+                    except Exception:
+                        pass
+                    dg.start()
+                    self._dg = dg
+            except Exception as e:
+                print("Deepgram unavailable:", repr(e)[:80])
 
             def cb(indata, frames, t, status):
                 self._q.put(bytes(indata))
@@ -390,13 +491,25 @@ class VoiceListener:
                         rec = make_rec()
                     if data is None:
                         continue
+                    if self.on_level and time.time() - self._lvl_t > 0.06:           # mic level for the orb
+                        self._lvl_t = time.time()
+                        try:
+                            import array
+                            a = array.array("h", bytes(data)[: len(data) // 2 * 2])
+                            self.on_level(0.0 if self.muted.is_set() else min(1.0, (max(a) - min(a)) / 2 / 9000.0))
+                        except Exception:
+                            pass
+                    if self.muted.is_set() and time.time() - getattr(self, "_muted_at", time.time()) > 25:
+                        self.muted.clear()                                       # a stuck mute is the classic 'she ignores everything'
+                        self._note("(mic was stuck muted; reopened)")
                     if self.muted.is_set():                  # AURA is talking: only listen for "stop"/"Aura"
                         was_muted = True
-                        if kw.AcceptWaveform(data):
+                        is_final = kw.AcceptWaveform(data)
+                        if is_final:
                             text = json.loads(kw.Result()).get("text", "")
                         else:
                             text = json.loads(kw.PartialResult()).get("partial", "")
-                        if time.time() > barge_cool and self._barge_check(text):
+                        if time.time() > barge_cool and self._barge_check(text, final=is_final):
                             barge_cool = time.time() + 1.2
                             kw.Reset()
                             try:
@@ -412,6 +525,12 @@ class VoiceListener:
                     if time.time() < ignore_until:
                         continue
                     self._buf.append(data)
+                    if dg is not None and dg.feed(data):         # cloud recogniser is live: Vosk rests
+                        on_dg = True
+                        continue
+                    if on_dg:                                    # cloud dropped out: offline Vosk takes over without a gap
+                        on_dg = False
+                        rec.Reset()
                     if rec.AcceptWaveform(data):
                         res = json.loads(rec.Result())
                         audio = b"".join(self._buf)

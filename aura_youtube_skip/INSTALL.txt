@@ -1,0 +1,5 @@
+Install once (Edge or Chrome):
+1. Open  edge://extensions  (Chrome: chrome://extensions)
+2. Turn on "Developer mode"
+3. Click "Load unpacked" and pick this folder (aura_youtube_skip)
+Done: every time YouTube shows a Skip button, it is clicked for you.

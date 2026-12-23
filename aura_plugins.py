@@ -24,6 +24,7 @@ import aura_config as cfg
 
 PLUGIN_DIR = Path(__file__).resolve().parent / "plugins"
 _extra = []          # (compiled regex, handler, source)
+llm_ready = lambda: False   # the engine sets this: canned small talk is skipped only while the language model is reachable
 
 
 def _pick(x):
@@ -51,11 +52,11 @@ JOKES = [
 ]
 
 _BUILT = [
-    (r"(?:hello|hi|hey|yo|hii+|namaste|hello there|hi there)", ["Hey! What's up?", "Hi! I'm all ears.", "Hello! What can I do for you?"]),
-    (r"good morning", ["Good morning! Ready when you are.", "Morning! Let's make today a good one."]),
+    (r"(?:hello|hi|hey|yo|hii+|namaste|hello there|hi there)", ["Hey %s! What's up?" % cfg.OWNER, "Hi you! I'm all ears.", "Hello, %s! What are we doing?" % cfg.OWNER]),
+    (r"good morning", ["Good morning, %s! Did you sleep okay?" % cfg.OWNER, "Morning, you! Let's make today a good one."]),
     (r"good afternoon", ["Good afternoon! What shall we do?", "Hey, good afternoon!"]),
     (r"good evening", ["Good evening! How can I help?", "Hey, good evening!"]),
-    (r"good night|night night", ["Good night! Sleep well.", "Night! Sweet dreams."]),
+    (r"good night|night night", ["Good night, %s. Sleep well, okay? You did great today." % cfg.OWNER, "Night night! Sweet dreams. Rest well."]),
     (r"how are you(?: doing| today)?|how're you|how r u|what's up|whats up|sup", [
         "I'm doing great, thanks for asking! How about you?", "Feeling sharp and ready! What are we doing today?",
         "Pretty good! Ready to help."]),
@@ -64,7 +65,7 @@ _BUILT = [
     (r"(?:sorry|my bad|oops)(?: aura)?", ["No worries at all!", "It's totally fine."]),
     (r"(?:good job|well done|nice work|great job|awesome|you(?:'re| are) (?:awesome|amazing|great|the best|smart|cool|good))", [
         "Aww, thank you! That made my day!", "Thanks! You're pretty awesome yourself!", "Hehe, thank you! I try my best!"]),
-    (r"(?:i love you|love you)(?: aura)?", ["Aww, that's sweet! I'm really glad to be your assistant.", "Hehe, you're making me blush! Well, as much as software can."]),
+    (r"(?:i love you|love you)(?: aura)?", ["Aww, you're so sweet, %s. I really enjoy talking with you." % cfg.OWNER, "Hehe, you're making me blush! You're really special to me."]),
     (r"(?:who are you|what are you|what is your name|what's your name|whats your name|tell me about yourself)", [
         "I'm AURA, your personal desktop assistant. I can open apps, search, play music, write emails, read your screen, and chat."]),
     (r"(?:who made you|who built you|who created you|who is your (?:creator|owner|maker)|who programmed you)", [
@@ -121,6 +122,8 @@ def match(text, ctx=None):
     for rx, handler, src in _extra + _compiled:
         m = rx.match(t)
         if m:
+            if cfg.THINK and src == "built-in" and not callable(handler) and llm_ready():
+                continue                          # canned small talk: the language model answers it for real (it knows you and the mood)
             try:
                 r = handler(m, ctx) if callable(handler) else handler
                 r = _pick(r)
